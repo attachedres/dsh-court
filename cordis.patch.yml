@@ -1,0 +1,12 @@
+# dsh-court bundle patch：把「三省六部 · 朝堂」挂进 host 组合。
+#
+# 该插件是 HOST-PLANE 的编排器：用 ctx.subagents 拉起并行子 agent，
+# 用 ctx.tools 注册 court_* 工具，用 ctx.webServer 给 client 面板供数。
+# 因此必须落在 host 组合（本 insert），不要塞进 agent preset。
+#
+# 依赖：宿主组合里需有 subagents（@deepseek-ai/dsh-subagent +
+# spawn/fork provider）与 tools；二者缺一时插件不装配。
+
+- insert:
+    - id: dsh-court
+      name: dsh-court

@@ -1,0 +1,59 @@
+{
+  "name": "dsh-court",
+  "version": "0.12.0",
+  "description": "**v0.12.0 · 回报契约 · 权限降级收口 · 阶段分级**：三处低风险改进落地。①**回报契约**：每阶段 JSON 回报有最小字段契约（`RESULT_CONTRACT`）——`parseJson` 成功≠契约成立；不合格时**补问一次格式**（只补字段、不改结论），仍不合格才交阶段分级；`run.schema` 记账（checked/failed/repaired/repairedFailed）进快照与奏疏。②**权限降级收口**：无 `toolFilter` 的第三档 spawn **默认禁止**（`unsandboxedFallback:false`）——宿主两次都不接受白名单时该阶段判失败交人裁决，不再放一个可改文件/可调 `court_*` 的 agent 出去；`court_*` 六个工具对朝议子会话**统一拦**（此前只拦 `court_hold`）。③**阶段分级 + 机读完整性**：太子分拣失手、门下审覆全无裁定 ⇒ `failed`（区别于制度性封驳 `rejected`）；六部/御史/收官仍是 best-effort（warn 可入奏）；快照新增 `integrity`（decree/ministers/censor/reconcile/schema/partial），奏疏加人读完整性行与文末 `INTEGRITY {...}` 机读行。**v0.11.0 · 总开关（默认关闭）**：朝堂是重器——一场朝议能把十几名常任子 agent 拉起来，而宿主的子 agent 名额按**调用方 root 共享**、上限只有 8（本机实测）。故本版起**默认不启用朝堂**：6 个工具与面板照旧在册（查阅可用），但 `court_hold` / 续办 / 重开 / 问对一律拒绝，直到拨开**面板「朝堂」页顶部的总开关**（或 `court_control { action: \"power\", on: true }`——它是关闭态**唯一还能用**的动作，否则关了就没路再打开）。**关闭即收场**：拨到关闭时在办的当场按「可续办的叫停」止住（敕令与各部回报都保留，可 `resume` 续办）、在朝的长线子 agent 一律退班把名额还回去——「关」是立刻生效的事，不是一块牌子。开关**落盘**（`~/.dsh/court/settings.json`；`settingsPath` 可改道、`settings:false` 只留内存），重启后仍是拨过的状态；状态来源三层：`cfg.enabled`（默认 false）→ settings.json（面板拨的）→ 坏档一律退回关闭。**v0.10.0 · 子 agent 名额制（自动限流）· siMaxParallel 默认 2**：宿主 DSH 对「在朝常任子 agent」有硬上限（本机实测 8：`subagent limit reached (active child limit: 8)`），而名额按**调用方 root 共享**、**点卯时取、退班时才还**（一轮办完不还）——所以并发闸门拦不住它，必须按「在朝总数」记账。本版：`siMaxParallel` 默认 8→2；新增 `crewLimit`（默认 8）/`crewReserve`（默认 2，留给场外）/`crewWaitMs`（默认 20s）/`crewTickMs`；点卯前领名额，领不到先收「已收场还挂着」的场次、再等，仍领不到就**本阶段降级为一次性 agent**（照办、不判失败，活动流写明「名额限流」）；`crewDrainIdle` 默认开＝**用毕即退班**（太子分拣毕、司承差毕、部覆核毕当场还名额），这是二十四司能跑满的关键。账目外露：`crewBudget()` → `{limit,reserve,resident,room,siMaxParallel}`。**v0.9.4 · 脑裂诊断改成「现在时」**：干净启动（本代把 6 个工具与 `court` 服务都拿到手）时清掉 `globalThis.__dshCourtSplit`——那条标记是**实时诊断**（「本代 fail-closed、面板仍跑旧代码」），不是历史账，留着会让来查的人把「曾经脑裂过」读成「现在还在脑裂」（真机实测：v0.9.3 干净重载后工具通道与 HTTP 通道早已一致，标记却还挂着上一代 09:50:41Z 的失败记录）。**v0.9.3 · 朝堂图固定在最上方（置顶那一卷）**：列表次序改由展示层定死——**在办 → 可续办 → 未开朝 → 其余，同档新的在前**；原先照 `/court/api/state` 的返序渲染，正在办的那一场会排到**最末**（实测 13/13，用户因此看不见朝堂图）。列表第一场即「置顶」那一卷：**默认不折、朝堂图默认展开，且树被提到整卷最前面**（案卷头之下就是树），卷头吸顶；其余各卷口径不变。**v0.9.2 · 单实例守护（热重载不再「脑裂」）**：本机真机实测——改 `lib/*.js` 触发自动重载时若旧 fiber 尚未 dispose，新一代的 6 个工具与 `court` 服务会**全部注册失败**（`already registered`），而 apply 照旧把 `/court/api` 挂到新代自己的 engine 上，于是**工具看旧代、面板看新代**（朝议起了、面板却「尚无朝议」，两边都不报错）。现在拿不到工具/服务的那一代**不挂全局路由**（fail-closed），并落一条响亮的诊断 + `globalThis.__dshCourtSplit` 标记；换新代码走一次干净重载或重启。**v0.9.1 · 面板的开合状态落盘**：用户点过的展开/收起不再被刷新吃掉——案卷整卷的折叠、朝堂图的展开、树上选中的那枚方牌、每一格「朝堂对话」的开合，都记在 `localStorage` 的一个键里（`dsh-court:ui:v1`，按卷 id 分槽，只留最近 40 卷）；**没记过的一律用默认口径**（退休态折、在办的不折），拿不到 `localStorage`（隐私模式/非浏览器宿主）就静默退化成「不记」，绝不因为记不住而把面板弄炸；弹窗不落盘（临时动作，刷新后自己弹回来是惊扰）。**v0.9.0 · 内侍监可调额度 · 各部 token 红线 · 跌破红线即上奏**：内侍监的 token 额度**运行中可调**（`court_control { action: \"budget\" }` / `POST /court/api/budget` / 面板「计度 · 可调」档：限额、分部额度 `quotas`、各部红线 `redlines` 皆可加可减，传 0 即撤）；**各部立 token 红线**——该部「可用额度」（有分额=分额−该部已用含二十四司，无分额=御前限额−全场已用）**跌破红线即上奏皇帝与内侍监**：奏本进 `run.alerts`、面板朱批红条、工具回执，并落盘到奏折阁旁的 `alerts/`；**红线只奏不停**，某部**分额用尽**才不再给它派新差事（其余各部照办）。调额后按新额度重新勘合一次；减到已用之下即按「可续办的叫停」收场。**v0.8.0 · 长线子智能体 · 点节点弹窗 · 退朝即散场 · 朝议整体折叠**：每个节点（太子/中书/门下/尚书/六部/二十四司/御史台）各养一位**常任 agent**（DSH 原生 startContinuable + sendMessage，阶段之间不 dispose）——尚书「下发四司」与「覆核四司」是**同一个人**、门下重审的是自己驳过的那稿、都省覆核与收官同一位左仆射；点节点弹出「文书 / 差事 / 问对」三档弹窗，问对**直连当事人本人**（不必重述文书；正在办差时如实拒绝）；点「退朝」即当场散场——长线 agent 一律退班（drainContinuableChildren 释放会话），叫停过（可续办）的场次也点得动；**退朝过的朝议整体折叠成一栏**（要点写在案卷头那一行，散场条与「重开」留在外面）；配色再提一档（金 #f8cf4d + 实金 band；红拉成一条**朱批线**：御史按劾横条/封驳/告匮/停滞/散场）。宿主缺长线原语时整场自动退回一次性口径并留痕。**v0.7.0 · 二十四吏各领具体差事**：二十四司（六部各四司）每司在唐代书志职掌之外各配一件**差遣**（post）与**交付物**（output）——分工编排/名分版本/计功登记/考课验收/资源盘点/预算度量/钱帛出入/仓储受纳/仪制体例/祠祀元数/牲豆供给/朝聘往来/武官帐籍/地图疆界/传驿通道/戎器仪仗/律令格式/簿录俘囚/勾稽帐目/门关过所/营缮兴造/屯田政令/山泽苑囿/沟洫堰决；尚书**按差遣对号入座**派工，四司**逐司交代**（派了的写派工、没派的写「未派」理由），面板每枚司叶子上有差遣小字。三省六部 · 朝堂 — 多智能体并行编排插件：皇帝下旨 → 内侍监计度 → 太子分拣 → 中书省拟敕 → 门下省封驳 → 尚书省派工 → 六部并行办案（**六部尚书把本部敕令下发给本部四司·二十四官吏**，四司并行承差后再由尚书覆核）→ 御史台按劾 ∥ 都省覆核收官 → 御前奏对。**v0.6.0 · 内侍监**（新岗位，御前计度线，立于皇帝与太子之间）：token 计度取 DSH tokenUsage 会话投影的实测值（不估算、不编数），court_hold 传 tokenBudget 即设本场限额——用到 80% 先呈报，到限额即停派新差事（按「可续办的叫停」收场，已产出的文书一律保留；court_control { action: resume, tokenBudget } 加限后接着办）；散场后 court_control { action: reopen } 可照原旨另起一场，同一道旨意的历次用度并账呈报。**退朝即散场**：朝议一到终态自动收场（官员退班、连线转灰、树收起成一栏散场条），文书、按劾与奏折阁存档一律还在，可展开、可重开。**面板**：朝堂图之上是一览条（主干八态进度轴 + 六部状态点阵 + 内侍监计度表），不点开也知道走到哪一步、谁在办、烧了多少；图随窗口伸缩（列按剩余宽度均分、窄窗折行，不留横向滚动条）。朝堂图为组织架构式树（皇帝—内侍监—太子—三省—六部（每部下挂四司·d3）—御史台，自上而下、层级靠轨道连线表达），金/红 accent 醒目、底色与 DSH 深色对话面板同源（走 --dsw-alias-* 主题令牌）；每个节点（含二十四个司）各带一格折叠「朝堂对话」，就地回话不跳转。**作业条规（v0.5.0）**：默认把技能池里两把尺子的朝堂口径编进三省、六部与二十四司的承办提示词——ponytail（MIT，YAGNI 阶梯/最短可行解/不加未被要求的抽象）与 headroom（Apache-2.0，上下文节流：压工具输出与日志、保证据、压后自检），技能全文留在技能池由承办官按需 read；门下把「过度设计/上下文失真」列为可封驳理由，御史台按「过度设计/压缩失真」两条口径弹劾。基于 DSH 原生 subagents 原语，零外部依赖。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "scripts": {
+    "test": "node tests/host-smoke.mjs && node tests/client-smoke.mjs",
+    "test:offline": "node tests/host-smoke.mjs && node tests/client-smoke.mjs --offline",
+    "preview": "node tests/preview.mjs"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "tests",
+    "docs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "multi-agent",
+    "orchestration",
+    "three-departments-six-ministries",
+    "三省六部"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "author": "dashi666666-zxp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dashi666666-zxp/dsh-court.git"
+  },
+  "homepage": "https://github.com/dashi666666-zxp/dsh-court#readme",
+  "bugs": {
+    "url": "https://github.com/dashi666666-zxp/dsh-court/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,16 @@
+node_modules/
+*.log
+*.bak-*
+cs-full.txt
+hs-full.txt
+.DS_Store
+Thumbs.db
+
+# 内部核验 / 一次性开发脚本（不入库）
+audit-jurisdiction-*.md
+crosscheck-*.md
+entrypoints-check.md
+lib-inventory.md
+court-audit/
+tests/_splice.mjs
+tests/_patch-dialogue.txt
