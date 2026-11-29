@@ -1082,6 +1082,11 @@ await tAsync('面板路由动作：/branch 可达且与「未知动作」区分�
   const unknown = await call('/court/api/nope')
   assert.equal(unknown.code, 404)
   assert.ok(String(unknown.body.error).startsWith('unknown action'), '未知动作要与「找不到朝议」可区分')
+  // v0.13：工具面白名单的落实台账要能从 /state 读到（验收「制度真的落地」而不是只看配置）
+  assert.ok(st.body.toolFilter && typeof st.body.toolFilter === 'object', '/state 应带 toolFilter 台账')
+  assert.equal(typeof st.body.toolFilter.pending, 'number')
+  assert.ok(Array.isArray(st.body.toolFilter.applied), 'applied 要是数组')
+  assert.ok(Array.isArray(st.body.toolFilter.unfiltered), 'unfiltered 要是数组')
 })
 
 await tAsync('面板路由动作：/talk 与 /crews 可达（弹窗直连当事人 / 长线名册），缺参与未知都给可读回执', async () => {
@@ -1893,7 +1898,11 @@ await tAsync('长线问对：弹窗点节点 = 直连当事人本人（同一个
   assert.equal((await engine.talk({ id: run.id, scope: '工部', question: '   ' })).ok, false, '空问不该发出去')
 })
 
-await tAsync('长线退朝即散场：叫停过的场次点退朝 = 收场散班（状态仍可续办），续办重新点卯', async () => {
+/* v0.13 语义变更（GB-07）：dismiss 是**永久终止**——叫停过的场次点退朝同样落 dismissed，
+   旧口径「stopped 退朝后仍可续」已废；要接着办只能重开（reopen）。
+   这不是「修 bug 后把测试对齐」：court_control 描述与 README 一直承诺「散朝不可续」，
+   旧行为违背自身承诺，故按 v0.13 口径改语义并同步本用例。 */
+await tAsync('v0.13语义变更：dismiss 永久终止——叫停过的场次点退朝即 dismissed，旧口径「stopped 可续」已废，要办只能重开', async () => {
   // 司里那几位慢一点，好让「叫停」落在朝议还在办的时候
   const m = makeLongAgents(longResponder, { labelDelay: (l) => (/^工部·/.test(l) ? 500 : 1) })
   const engine = createEngine({ ctx: longCtx(m), config: onCfg({ archive: false }), log: () => {} })
@@ -1911,19 +1920,24 @@ await tAsync('长线退朝即散场：叫停过的场次点退朝 = 收场散班
 
   assert.deepEqual(engine.dismiss(run.id), [run.id], '叫停过的场次也点得动「退朝」')
   await engine.releaseOf(run.id)
-  assert.equal(run.status, 'stopped', '退朝只是收场散班：状态仍留「可续办」')
+  // v0.13 语义变更：dismiss 永久终止——叫停的场次点退朝也落 dismissed（旧口径「留 stopped 可续」已废）
+  assert.equal(run.status, 'dismissed', '退朝即散朝：状态落 dismissed（永久终止，不可续办）')
   assert.equal(run.scene, 'disbanded', '退朝即散场：收成一栏散场条')
   assert.equal(engine.crews(run).filter((c) => c.alive).length, 0, '散场即退班')
   assert.ok(m.drained.length > 0, '退班要真调 drainContinuableChildren（不是只在面板上灰一格）')
   assert.deepEqual(engine.dismiss(run.id), [], '已散场的场次不再重复散')
 
-  // 续办：人得重新上朝——散场标记撤掉，各衙重新点卯（另立新人）
+  // v0.13 语义变更：散朝不可续——要接着办只能重开（另起一场，各衙重新点卯、另立新人）
+  const denied = engine.resume(run.id, { tokenBudget: 500000 })
+  assert.equal(denied.ok, false, '散朝过的场次不得再续办')
+  assert.ok(String(denied.error).includes('散朝'), `拒绝理由要说清是散朝：${denied.error}`)
   const before = m.calls.filter((c) => c.kind === 'start').length
-  const r = engine.resume(run.id, { tokenBudget: 500000 })
-  assert.equal(r.ok, true, `续办该能起来：${r.error}`)
-  await run.done
-  assert.equal(run.scene === 'disbanded' && run.status === 'running', false, '续办后不该还挂着散场')
-  assert.ok(m.calls.filter((c) => c.kind === 'start').length >= before, '续办会重新点卯（v0.8.0：旧人已退班）')
+  const re = await engine.reopen(run.id)
+  assert.equal(re.ok, true, `重开该能起来：${re.error}`)
+  const next = engine.get(re.id)
+  await next.done
+  assert.ok(m.calls.filter((c) => c.kind === 'start').length > before, '重开会重新点卯（v0.8.0：旧人已退班）')
+  assert.equal(run.status, 'dismissed', '重开不得改写原场状态')
 })
 
 await tAsync('长线缺原语：宿主没有 startContinuable/sendMessage 时整场自动退回一次性口径（不判失败）', async () => {
