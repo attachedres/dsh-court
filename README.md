@@ -1,26 +1,43 @@
 # dsh-court · 三省六部 · 朝堂
 
+> **适配版说明（本分支 `dsh-new-subagents-api`）**：本分支在原版 dsh-court v0.12.0 基础上，适配了 **DeepSeek Harness 0.2.2-rc.5 / 0.2.2.0（2026-11 稳定通道）** 的新版 subagents API。原版依赖旧接口 `start` / `startContinuable` / `drainContinuableChildren`，在该版本 DSH 上会开不了朝；本分支通过 `lib/dsh-api-shim.js` 兼容层将其映射到 `startActivation` / `drainDescendants`，保留工具白名单落实与精确退班两条底线，并附回归测试。
+>
+> [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
+
 DSH 插件：把一件大任务当作**圣旨**交下来，朝堂自动走完
 **太子分拣 → 中书拟敕 → 门下审覆（可封驳退回重拟）→ 尚书派工 → 六部并行办案（六部尚书把本部敕令下发给本部四司·二十四官吏）→ 御史台按劾 ∥ 都省覆核 → 奏疏待御批**。
 
-多智能体并行由 DSH 原生 `ctx.subagents` 驱动，**零外部依赖**（不 import 任何 npm 包）。v0.8.0 起默认走**长线子智能体**口径：每个节点（太子/中书/门下/尚书/六部/二十四司/御史台）各养一位**常任 agent**（`startContinuable` + `sendMessage`，阶段之间不 dispose），面板点节点弹出的「问对」**直连当事人本人**，**退朝即散场**时统一退班（`drainContinuableChildren`）。宿主缺这些原语就自动退回「每阶段一个一次性 agent」的老口径并留痕。
+多智能体并行由 DSH 原生 `ctx.subagents` 驱动，**零外部依赖**（不 import 任何 npm 包）。v0.8.0 起默认走**长线子智能体**口径：每个节点（太子/中书/门下/尚书/六部/二十四司/御史台）各养一位**常任 agent**，面板点节点弹出的「问对」直连当事人本人，退朝即散场。本分支对上述口径做了新版 API 适配。
 
 制度与工程口径参照 [cft0808/edict](https://github.com/cft0808/edict)（三省六部制 · OpenClaw 多 Agent 编排）：太子分拣、九态状态机、停滞「重试→升级→回滚」、奏折归档、官员总览与旨库。差别也写清楚：edict 是常驻多 Agent 服务（看板派发 + Redis EventBus），本插件跑在 DSH 的 subagents 原语上，一场朝议即一次函数调用链，故状态机用于**校验 + 观测 + 停滞处理**，不做跨进程派发。
 
 ---
 
+## 版本与兼容性
+
+| 项目 | 说明 |
+|---|---|
+| 插件基线 | 原版 dsh-court v0.12.0（`dashi666666-zxp/dsh-court`） |
+| 适配分支 | `dsh-new-subagents-api`（提交 `4d8c26b`） |
+| 生效 DSH 版本 | **0.2.2-rc.5 / 0.2.2.0，2026-11 稳定通道**（实测环境：Windows，2026-11-18 构建） |
+| 额外依赖 | 无（纯适配层 + 测试） |
+| 验证 | `npm run test:offline` 全绿（client-smoke 51 项通过）；端到端朝议 `court-mx1ob4ol-1` 走通全流程，`INTEGRITY` 全 ok |
+
+**作用**：让原版插件能在新版 DSH 上正常开朝与办案——解决"子 agent 点卯失败 / 退班未净 / 工具白名单失效"等旧接口不兼容问题；同时保留 fail-closed 权限底线，并补上原子归档、坏档记账、token 采样 unknown 标记等加固。
+
+**使用前提**：v0.11.0 起朝堂默认关闭，安装后先拨开面板「朝堂」页总开关，或 `court_control { action: "power", on: true }`，才能 `court_hold` 下旨。总开关关闭时只可查阅历史，不占子 agent 名额。
+
+---
+
 ## 安装
 
-本插件是 **host-plane 编排器**（注册 `court_*` 六个工具 + `/court/api` 面板路由），必须落在 profile 的 host 组合里
-（`cordis.patch.yml` 的 `insert` 块），不要塞进 agent preset。
-
-从 GitHub 取源码：
+本插件是 **host-plane 编排器**（注册 `court_*` 六个工具 + `/court/api` 面板路由），必须落在 profile 的 host 组合里（`cordis.patch.yml` 的 `insert` 块），不要塞进 agent preset。
 
 ```powershell
-git clone https://github.com/dashi666666-zxp/dsh-court.git
+git clone -b dsh-new-subagents-api https://github.com/attachedres/dsh-court.git
 ```
 
-桌面 profile（本机 pnpm 不可用、`dsh plugin add` 走不通）装法是手工 link 三件事，与 dsh-arch 同机制：
+桌面 profile（本机 pnpm 不可用、`dsh plugin add` 走不通）装法是手工 link 三件事：
 
 ```powershell
 # 需在 danger-full-access 下执行（要写会话工作区之外的 profile）
@@ -29,19 +46,16 @@ git clone https://github.com/dashi666666-zxp/dsh-court.git
 # 3) profiles\desktop\node_modules\dsh-court 建 junction 指向本仓路径
 ```
 
-改完由 DSH 配置热加载自动建 loader entry，无需重启。**v0.11.0 起朝堂默认关闭**，装好后要先去面板「朝堂」页拨开总开关
-（或 `court_control { action: "power", on: true }`）才能 `court_hold` 下旨。
+改完由 DSH 配置热加载自动建 loader entry，无需重启。
 
 复跑测试：
 
 ```bash
-node tests/host-smoke.mjs              # 引擎/工具/协议
-node tests/client-smoke.mjs --offline  # 面板静态断言（不打真 HTTP）
-node tests/preview.mjs                 # 面板离线预览
+npm run test:offline   # 离线全绿（host-smoke + client-smoke 51 项），不需要真 HTTP 服务
+node tests/preview.mjs # 面板离线预览
 ```
 
 ---
-
 ## 一、工具
 
 | 工具 | 作用 |
@@ -359,155 +373,3 @@ dsh-court/
 | 树状图 | 一场朝议渲染成一棵树：皇帝（圣旨）**d0** → 三省 **d1** → 六部 **d2（挂在尚书省之下，退让一格）** → 御史台 d1 走虚线独立轨道；层级靠 `.ct-rail` 轨道 + 折角横线表达，末枝在折角处收住 | client-smoke「树状图：皇帝为根…」断言深度集合 = {0,1,2}、根唯一、三省/御史台 = d1、六部 = d2、官署名与顺序；「层级靠连线表达」断言每个 d>0 节点恰有 1 条轨道、末枝有 `is-last`、虚线轨道唯一且属于御史台，并断言对应的 CSS 规则存在（d1 缩进 14 / d2 缩进 34 / 折角 14px / `is-dashed` 虚线） |
 | 尊卑井井有条 | 官称 + 品级徽（中书令·侍中正三品、尚书令正二品、六部尚书正三品，依《唐六典》卷八·卷九与《新唐书·百官志》）；省一级字号/底色坐实，部一级退半格；主脉金线、支脉灰线 | client-smoke「尊卑有据」逐条断言 10 个徽的文案与顺序（御史台不著品级，故只写官署名）；CSS 断言 `.ct-node.d2 .ct-office` 有独立的字号/底色规则 |
 | 参照 GitHub + 黑金灰红 | 骨架仍照 Primer(Dark)；主色黑 `#0d1117`/`#161b22` + 金 `#e3b341`；副色灰 `#8b949e` + 红 `#f85149`；另加古代质感：匾额页头（金线 + 回纹牙子）、朱印、衬线官名、简牍式事实栏 | client-smoke「配色与骨架」逐色 + Primer 骨架断言；`--c-serif` 与 `.ct-seal` 存在性断言 |
-| 朝堂对话有实际作用 | 问对 = 真 fork 一个会话，把该 scope 的朝堂文书 + 垂询一起投喂（`queue`），分支里的 agent 拿到全部文书后真办事（能读文件、跑命令、返工）；后续追问只发问题本身；`止` 停当前一轮 | client-smoke「问对链路」断言 `fork→retain→prompt` 序列、`increaseTitle`、`retain` 白名单 source、`queue`、prompt 内含文书抬头 + `【朕的垂询】` + 问题、scope 取数 URL；「后续垂询」断言只发问题且 `asked` 递增、`cancel` 可调 |
-| 别跳转 | 面板订阅分支的 `eventSource`，只取 **fork 之后**的新事件（`seq > 基线`）就地渲染成 `朕 / 对 / 办` 三种行；**可执行代码里没有 `openSession` / `uiWorkspace`** | client-smoke「不跳转」——去掉注释后扫描源码不得出现 `openSession` / `uiWorkspace`；「问对链路」再断言调用序列里没有 `openSession`；「就地回话」用一段含父会话历史的假事件窗口，断言旧history被基线过滤、四类事件分类正确、种子文书显示时被折叠成垂询 |
-| 别动别的插件的 UI | 样式表里**每一条选择器都以 `.ct-root` 开头**（含状态类 `.st-*` 与 `@keyframes ct-pulse`），零全局选择器、零全局状态类 | client-smoke「样式零外泄」逐条解析 STYLE 的选择器并断言全部以 `.ct-root` 开头（`@` 规则与 keyframe 步进除外），并断言动画名带 `ct-` 前缀 |
-
-**实测（2026-10-06，本机）**：`node --check lib/client.js` 0；`host-smoke` **22 项** + `client-smoke` **25 项**（含真实 HTTP 探针）退出码均 0；热重载后线上 `GET /court/api/state` → `version=0.1.3`；client Inspect 实时注册表里 `conversation.view` 仍是 `{registrant: dsh-court, id: dsh-court, order: 40, active: true}`。
-
-**肉眼复核（这轮特意做了）**：`npm run preview` → `evidence/panel-preview.html` → 无头 Edge 截图 `evidence/panel-preview.png`。截图当场抓出一个真问题：预览页当初没把内容包进 `.ct-root`，于是整页"只有按钮有样式、其余全黑"——一眼看像面板坏了。这正是「样式全部 scope 在 .ct-root 之下」的副作用，预览壳必须跟着改（已修）。这类问题单测永远抓不到：`preview.mjs` 的存在价值就在这里。
-
-**本轮另装了三个 GitHub 上的 Agent Skills**（用 `skill` 工具加载，装到 `~/.agents/skills/`）：
-- `frontend-design`（anthropics/skills）——按它的判据自检并据此改了几处：去掉「A · B · C」式的 meta 串烧（改成简牍式事实栏）、不再给每块内容套同一套圆角卡片（改为层级树）、把"重音"只花在一处（朱印 + 御座）、三省才编号（因为那确实是先后次序）；
-- `webapp-testing`（anthropics/skills）——本地 web 应用的 Playwright 验证套路；本轮实际用的是它同一个思路的手工版（无头 Edge 截图）；
-- `theme-factory`（anthropics/skills）——主题 token 参考。
-
-**同轮修掉的渲染/工程瑕疵**：`TreeNode` 的 `<span class="ct-node-tip">` 飘在节点右上角离官名太远（改成节点行内的「一 拟 / 二 审 / 三 行」）；写这段嵌套结构时括号对不上（`node --check` 报 `Unexpected token ')'`），改用「按行号整块替换」的确定性补丁器定位并修好（该补丁器的教训：**手写深层嵌套 JSX 时不要用肉眼数括号，用 `node --check` 当门禁**）。
-
----
-
-## 十二、v0.1.4：自上而下 + 各部对话折叠 + 二十四司（2026-10-06）
-
-**改的是同一棵树，不是重画一棵。**
-
-| 要求 | 实现 | 断言 |
-|---|---|---|
-| 朝堂对话直接显示在朝堂面板里 | 撤回「面板底部一块共享对话区」的做法：**每个节点自带一格「朝堂对话」**，分支回话 / 输入框 / `止` 全在该节点内 | client-smoke「对话就地」：11 块（御座 + 三省 + 六部 + 御史台），每块 `data-scope` 对应一个 scope，默认全收起；「不跳转」照旧扫描 `openSession` / `uiWorkspace` |
-| 树状图 | 沿用 v0.1.3 的轨道 + 折角连线（三省金线主脉、六部灰线支脉、御史台虚线） | 「树状图」「层级靠连线表达」断言不变 |
-| 各部对话折叠可展开 | 节点页脚一枚 `问对`（展开后变 `收起`），折叠时只占一行；**那一行标题也可点开**；展开态在该节点内往下长 | 「对话入口」断言 10 枚 `问对` + 卡头 `朝堂问对`；「对话就地」断言默认无 `is-open` |
-| 自上而下 | 树容器 `flex-direction:column`；御座 d0 → 三省 d1 → 六部 d2 → 御史台 d1 依次向下；每块折叠区都往下长 | 新断言「自上而下」：主节点深度序列 `[0,1,1,1,2,2,2,2,2,2,1]` + 三条 CSS 规则存在性 |
-| 三省六部二十四司 | 六部各带一行折叠「二十四司 · 本部下四司」（吏部司/司封/司勋/考功 … 工部司/屯田/虞部/水部），展开列出四司与职掌 | 新断言「三省六部二十四司」：6 部 × 4 司 = 24、每部司名逐个比对、每司有职掌说明、树上恰 6 个折叠开关、默认收起 |
-
-**口径**：二十四司是**书志层级**（依据 `docs/tang-liubu-ershisi-si-kaoju.md`：《唐六典》卷二—卷七 + 《旧唐书》卷四三）——朝议仍只派工到**部**、不派到司；面板只是把「部下有哪四司」摆出来，**不假造一层执行单位**。
-
-**实测（2026-10-06，本机）**：`node --check` 四个 lib 文件全 0；`host-smoke` **22 项** + `client-smoke` **28 项**（含真实 HTTP 探针）退出码均 0；热重载后线上 `GET /court/api/state` → `version=0.1.4`；`tests/preview.mjs` 重新生成 `evidence/panel-preview.html`（13 个树节点 / 轨道 12 条 / 10 张官署 / 11 枚状态药丸），无头 Edge 截图 `evidence/panel-preview.png` 肉眼复核：御座在最上、六部逐级退让、每节点带「二十四司」与「朝堂对话」折叠行、展开态两格对话（整场 / 工部）显示 `朕/对/办` 与「递牌子」。
-
-**一处顺带修的体验**：折叠态那一行标题原本不可点（只有页脚按钮能开），现在整行可点（`.ct-talk-hd.is-clickable`，hover 微微提亮）——「折叠可展开」的东西，用户会本能地点那一行。
-
-**踩记**：这轮改 `lib/client.js` 又触发了热重载，把当时正在跑的那场朝议（`court-muvhe50g-1`，用来复核「别的插件 UI 消失」）清空了——**这是本项目第 3 次踩同一个坑**：改 client 前先确认没有在跑的朝议，或先 `court_status` 收下结论。
-
----
-
-## 十三、v0.1.5：底色与对话面板同源 + 收起态压成一行 + 一次「复现不出来」的排查（2026-10-06）
-
-### 1. 底色不再自带「另一块黑」
-
-原来 `.ct-root` 自己铺 `#0d1117`（Primer 画布色），而 DSH 深色对话面板的底是 `#151517` —— 两块黑差一档，面板像贴在对话区上的一张纸。v0.1.5 起：
-
-- `.ct-root` **不再自己画底**（`background:transparent`），直接透出所在面板的底色；
-- 颜色一律取自 DSH 自己的主题令牌（由 `cordis_inspect_query` 的 client/Theme `listTokens` 给清单，值从 `dsh-client-ui-theme` 的 dark 块取）：`--dsw-alias-bg-base`（dark = `#151517`）、`--dsw-alias-bg-layer-1/2`（`#232324` / `#2c2c2e`）、`--dsw-alias-border-l1/l2`（`#ffffff0f` / `#ffffff1f`）、`--dsw-alias-label-primary/secondary`、`--dsw-alias-state-error-primary`；取不到才退回内置深色值（每个都写成「先常量、再 `color-mix()` 覆盖」两行，老浏览器也吃得住）；
-- 金 `#e3b341` / 红 `#f85149` / 灰（label-secondary）仍作 accent —— 项目口径「黑金主色、灰红副色」不变，只是「黑」跟着 DSH 走；顺带把散在样式里的 7 处硬编码色（`#c9d1d9`/`#eef3f8`/`#dbe3ec`/`#d7dee6`/`#171c24` 等）一并收进令牌。
-
-**实测（真浏览器）**：无头 Edge + CDP 打开会话视图 → 朝堂，`getComputedStyle` 得 `.ct-root` = `rgba(0,0,0,0)`、所在容器 `Dc7zOa_root` = `rgb(21,21,23)`，中间整条祖先链全透明 —— 面板与对话面板**同一个底色**。设置页那一格同理（`设置 → 三省六部` 首次实测：6 节点 6 轨道；设置弹窗是浅底，面板也跟着浅，不再是一块突兀的黑）。
-
-### 2. 收起态压成一行
-
-`.ct-talk:not(.is-open) .ct-talk-hd{flex-wrap:nowrap;overflow:hidden}` ＋ 标题/说明 `nowrap + text-overflow:ellipsis`（说明 `flex:1 1 auto;min-width:0`）：窄了也只占一行，长句变省略号；**展开态**保持 `wrap`（那一行还要放「已递 N 次 / 分支 id / 收起」）。
-
-**实测**：11 个折叠行高度 `36,31,31,31,32,31,31,31,31,31,31`（真折两行会到 ~50px），其中唯一 `flex-wrap:wrap` 的那个正是被点开的那格。
-
-### 3. 「不能正常运行」的排查（结论：本机复现不出来，附证据）
-
-四条线逐条验，全部通过：
-
-| 线 | 查法 | 结果 |
-|---|---|---|
-| host 路由 | `GET /court/api/state` | 200，`version=0.1.5` |
-| 工具 | `cordis_inspect_query` host/Tool | `court_hold / court_status / court_ministries / court_dismiss` 四件在册 |
-| 端到端 | `court_hold {background:true}` 真开一场（`court-muvkisqs-1`）→ 面板实时画到「六部并行（5 部）」→ `court_dismiss` | 通过（跑完即散朝） |
-| 真浏览器 | CDP：朝堂 = 12 轨道 / 13 节点 / 11 折叠行；点 `刷新`、点折叠行、点 `朝堂问对` 均无 JS 异常（页面只有 `memory-evolve` 那 7 条**既有** 404，与本插件无关） | 通过 |
-| 数据面 | 把真朝议快照做成夹具（`court-audit/build-fixture.mjs` → `fixture/`）喂进面板 | 树/奏疏/按劾/二十四司全画得出 |
-
-**最像「不能运行」的两种正常情形**：① 面板是会话视图里的**标签页**（与 对话/轨迹/记忆… 并列），不在对话流里，得点 `朝堂` 才看到；② 朝议历史**只在内存**，热重载/重启后归零 —— 看到「尚无朝议」不是坏了，是还没有朝议（`court_hold` 下旨即可）。另：面板头部现在会显示版本号，**看到 `v0.1.5` 才说明浏览器吃到了新包**，否则按一次 `Ctrl+R`。
-
-**排查工具（可复用，落在工作区 `court-audit/`）**：`live-ui-probe.mjs`（无头 Edge + CDP：抓 console/异常、量 DOM、截图；支持 `FIXTURE_DIR=` 注入夹具、`CLICKS=`/`CLICK_SELECTORS=` 点进去）、`build-fixture.mjs`（真朝议快照 → 面板夹具）、`ui-incident/tools/dsh-fetch.mjs`（铸 DSH 会话 cookie，带鉴权取 shell HTML / bundle）。**坑**：本机受限沙箱里无头 Edge 起不来（`exit 13`），需要一次性 `danger-full-access` 才出得来图。
-
----
-
-## 十三、v0.1.5：底色与对话面板同源 + 收起态压成一行 + 一次「查不出 bug」的排查（2026-10-06）
-
-### 1. 底色不再自带「另一块黑」
-
-原来 `.ct-root` 自己铺 `#0d1117`（GitHub Primer 的画布色），而 DSH 深色对话面板的底是 `#151517` —— 两块黑差一档，面板像贴在对话区上的一张纸。v0.1.5 起：
-
-- `.ct-root` **不再自己画底**（`background:transparent`），直接透出所在面板的底色；
-- 所有颜色取自 DSH 自己的主题令牌（`cordis_inspect_query` 的 client/Theme `listTokens` 给出清单）：`--dsw-alias-bg-base`（dark = `#151517`）、`--dsw-alias-bg-layer-1/2`、`--dsw-alias-border-l1/l2`、`--dsw-alias-label-primary/secondary`、`--dsw-alias-state-error-primary`，取不到才退回内置深色值（每个都写成「先给 fallback 常量、再用 `color-mix()` 覆盖」两行，老浏览器也吃得住）；
-- 金 `#e3b341` / 红 `#f85149` / 灰（label-secondary）仍作 accent —— 项目口径的「黑金主色、灰红副色」不变，只是「黑」跟着 DSH 走。
-
-**实测（真浏览器）**：无头 Edge + CDP 打开会话视图 → 朝堂标签页，`getComputedStyle`：`.ct-root` = `rgba(0,0,0,0)`，其所在容器 `Dc7zOa_root` = `rgb(21,21,23)`；整条祖先链（viewArea / scrollBody / body）全透明 —— 也就是面板与对话面板**同一个底色**。设置页那一格同理（设置弹窗是浅底，面板也跟着浅，不再出现一块突兀的黑）。
-
-### 2. 收起态压成一行
-
-`.ct-talk:not(.is-open) .ct-talk-hd{flex-wrap:nowrap;overflow:hidden}` ＋ 标题/说明 `nowrap + text-overflow:ellipsis`（说明 `flex:1 1 auto;min-width:0`）——窄了也只占一行，长句变省略号；**展开态**保持 `wrap`（那一行要放「已递 N 次/分支 id/收起」）。
-
-**实测**：11 个折叠行的实测高度 `36,31,31,31,32,31,31,31,31,31,31`（两行会到 ~50），其中唯一 `flex-wrap:wrap` 的那个正是被点开的那格。
-
-### 3. 「不能正常运行」的排查（结论：本机复现不出来，附证据）
-
-按「面板/工具/路由/交互」四条线逐条验，全部通过：
-
-| 线 | 查法 | 结果 |
-|---|---|---|
-| host 路由 | `GET /court/api/state` | 200，`version=0.1.5` |
-| 工具 | `cordis_inspect_query` host/Tool | `court_hold / court_status / court_ministries / court_dismiss` 四件在册 |
-| 端到端 | `court_hold {background:true}` 真开一场（`court-muvkisqs-1`）→ 面板实时画到「六部并行（5 部）」→ `court_dismiss` | 通过（跑完即散朝） |
-| 真浏览器 | CDP：朝堂标签页 = 12 轨道 / 13 节点 / 11 折叠行；点 `刷新`、点折叠行、点 `朝堂问对` 均无 JS 异常（页面上只有 `memory-evolve` 那 7 条**既有** 404，与本插件无关）；`设置 → 三省六部` 那一格首次验证：6 节点 6 轨道正常 | 通过 |
-| 数据面 | 用真朝议快照当夹具（`court-audit/fixture/`，由 `build-fixture.mjs` 生成）喂进面板 | 树/奏疏/按劾/二十四司全画得出 |
-
-**最可能的一种「看起来不能运行」**：面板是会话视图里的**标签页**（与 对话/轨迹/记忆 … 并列），不在对话流里；且历史朝议只在内存 —— 热重载/重启后 `court_status` 与面板都归零，只剩「尚无朝议」空态。若看到的是空态，那不是坏了，是**还没有朝议**：`court_hold` 下旨即可，或点 `刷新`。
-
-**排查工具（可复用，落在 `court-audit/`）**：`live-ui-probe.mjs`（无头 Edge + CDP：抓 console/异常、量 DOM、截图；支持 `FIXTURE_DIR` 注入夹具、`CLICKS`/`CLICK_SELECTORS` 点进去）、`build-fixture.mjs`（真朝议快照 → 面板夹具）、`ui-incident/tools/dsh-fetch.mjs`（铸 DSH 会话 cookie 以便带鉴权取 shell HTML／bundle）。**注意**：本机受限沙箱里无头 Edge 起不来（`exit 13`），要一次性 `danger-full-access`。
-
----
-
-## 第二十七节 · v0.12.0：回报契约 · 权限降级收口 · 阶段分级（2026-11-09）
-
-三处低风险结构改进，均不改变任何控制语义，只在「回报是否可信」「降级后还剩多少护栏」「失败算哪一类」三处收紧。
-
-### 1. 回报契约（`lib/protocol.js` 的 `RESULT_CONTRACT`）
-
-`parseJson` 成功 **≠** 契约成立：模型可能给出合法 JSON 却缺关键字段（典型：门下省只回 `{"理由":"可行"}`，缺 `准奏`——下游会把「缺字段」读成「封驳」）。现在每阶段有最小字段契约：
-
-| 契约 | 阶段 | 必需字段 |
-|---|---|---|
-| `taizi` | 太子分拣 | `判` / `kind` / `verdict` 任一 |
-| `edict` | 中书拟敕 | `敕令` / `orders` 非空数组 |
-| `review` | 门下审覆 | `准奏` / `accept`（`false` 也算在场） |
-| `memorial` | 都省覆核 | `奏疏` / `memorial` / `总述` |
-| `censor` | 御史台 | `弹劾` / `按劾` / `无异议的部` / `总评` |
-| `minister` | 六部办案 | `办案` / `本部小结` / `部` |
-| `si` | 二十四司承差 | `承差` / `本司小结` / `司` |
-
-不合格时**补问一次格式**（`repairTask`：只补字段、结论不得改；原文截 4000 字），仍不合格则保留原回报、记账，交阶段分级裁量——**不把「写漏字段」升级成整场失败**。统计进 `run.schema`（`checked/failed/repaired/repairedFailed`），随快照与奏疏外露。尚书「下发二十四司」不设契约（既有「派工不可用 ⇒ 本部自理」降级路径优先）。
-
-### 2. 权限降级收口（`cfg.unsandboxedFallback` + 统一子会话护栏）
-
-- spawn 降级阶梯的第三档（**不给 `toolFilter`**）默认禁止：宿主两次都不接受白名单时该阶段判失败交人裁决。只有显式 `unsandboxedFallback:true` 才保留旧行为。
-- `court_*` 六个工具对朝议子会话**统一拦**（此前只有 `court_hold` 挂护栏）——子 agent 调 `court_status` / `court_ministries` / `court_dismiss` / `court_control` / `court_templates` 一律驳回。
-
-### 3. 阶段分级 + 机读完整性（`integrityOf`）
-
-- **critical**：太子分拣失手（无 JSON 且阶段 error）⇒ 直接判 `failed`；门下审覆**全无裁定** ⇒ `failed`（与制度性的「封驳不过则止」`rejected` 区分开，`reviews[].jsonOk` 记录每一轮到底有没有裁定）。
-- **best-effort**：六部办案、御史台、都省收官仍是 `warn`/失败可入奏，不阻断整场。
-- 快照新增 `integrity = { decree, ministers:{reported,failed,total}, censor, reconcile, schema, partial }`；奏疏加一行人读「完整性：…」与文末机读行 `INTEGRITY {json}`——面板、下游 agent、离线审计都能直接读缺件，不再靠人翻注记。
-
-### 复跑
-
-```bash
-node tests/host-smoke.mjs            # 引擎/工具/协议（本版新增契约、补问、降级、护栏、完整性断言）
-node tests/client-smoke.mjs --offline  # 面板静态断言（--offline 不打真 HTTP，避免污染在办朝议）
-node --check lib/engine.js && node --check lib/protocol.js && node --check lib/index.js
-```
-
-
-
